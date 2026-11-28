@@ -1,0 +1,16 @@
+# model.tflite goes here
+
+Detector loads `assets/model.tflite` at startup.
+
+Accepted formats:
+  - SSD / EfficientDet-Lite export, 4 output tensors [boxes, classes, scores, count]
+  - single output tensor, rows of 6: x1 y1 x2 y2 score class
+
+Notes:
+  - input size is read from the model itself (300x300, 320x320, 512x512 all fine)
+  - quantized (uint8) and float models both supported
+  - if the model detects whole bodies, leave "body model" on and the head box
+    is cut from the top of it (aim_core.cpp headBox)
+  - if the model already detects heads, flip the body-model switch off in the panel
+
+Drop the file in, rebuild, done.
