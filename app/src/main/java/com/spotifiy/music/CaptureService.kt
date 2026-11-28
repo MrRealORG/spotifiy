@@ -72,8 +72,7 @@ class CaptureService : Service() {
         if (running) return
 
         val resultCode = intent.getIntExtra("code", -1)
-        val data = if (Build.VERSION.SDK_INT >= 33)
-            intent.getParcelableExtra("data") else intent.getParcelableExtra("data")
+        val data: Intent? = intent.getParcelableExtra("data")
         if (resultCode == -1 || data == null) { err = "no projection"; return }
 
         // --- display metrics drive every coordinate we emit ---
@@ -109,7 +108,7 @@ class CaptureService : Service() {
         projection = mp
         mp.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() { stopAll() }
-        }, Handler(Looper.mainLooper()))
+        }, Handler(Looper.getMainLooper()))
 
         // capture at half resolution: inference quality barely drops, cost halves
         val capW = (dm.widthPixels / 2).coerceAtMost(1080)
@@ -123,16 +122,17 @@ class CaptureService : Service() {
 
         vDisplay = mp.createVirtualDisplay(
             "spot", capW, capH, dm.densityDpi,
-            r.surface, null, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            r.surface, null, null
         )
 
         running = true
-        r.setOnImageAvailableListener({ h -> onFrame(h) }, handler)
+        r.setOnImageAvailableListener({ onFrame() }, handler)
         Stats.start(this)
     }
 
     /** Runs on the capture thread. */
-    private fun onFrame(readerH: Handler) {
+    private fun onFrame() {
         if (!running) return
         val rd = reader ?: return
         val det = detector ?: return

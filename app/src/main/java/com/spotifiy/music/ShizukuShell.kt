@@ -1,5 +1,6 @@
 package com.spotifiy.music
 
+import android.content.pm.PackageManager
 import rikka.shizuku.Shizuku
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -13,6 +14,12 @@ import java.io.InputStreamReader
  * The shell is opened ONCE and kept alive; we write commands to its stdin.
  * Spawning a process per input event costs ~60-100ms, which would blow the
  * reaction budget entirely.
+ *
+ * Shizuku note: Shizuku.newProcess(String[], String[], String) is private
+ * in the 13.x API (removed in 14). We hold it by reflection — the method
+ * returns ShizukuRemoteProcess, which extends java.lang.Process, so the
+ * returned handle behaves like any normal process. Proguard keeps
+ * rikka.shizuku.** so the name survives minification.
  */
 class ShizukuShell {
 
@@ -28,38 +35,54 @@ class ShizukuShell {
         close()
 
         // --- Shizuku path ---
-        if (Shizuku.pingBinder() && Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            try {
-                val p = Shizuku.newProcess(arrayOf("sh"), null, null)
-                if (p.isAlive) {
-                    process = p
-                    out = p.outputStream.buffered()
-                    mode = Mode.SHIZUKU
-                    // confirm the shell actually answers before we trust it
-                    // (single probe — exec() blocks until the sentinel returns)
-                    val uid = exec("id -u")
-                    if (uid != null && uid.isNotBlank()) return mode
-                }
-            } catch (_: Throwable) { /* fall through to su */ }
+        shizukuProcess()?.let { p ->
+            process = p
+            out = p.outputStream.buffered()
+            mode = Mode.SHIZUKU
+            val probe = exec("echo shizuku_ok")
+            if (probe != null && probe.contains("shizuku_ok")) return mode
+            close()
         }
 
         // --- root path ---
         try {
             val p = ProcessBuilder("su").redirectErrorStream(true).start()
-            if (p.isAlive) {
-                process = p
-                out = p.outputStream.buffered()
-                mode = Mode.ROOT
-                return mode
-            }
-        } catch (_: Throwable) { }
+            process = p
+            out = p.outputStream.buffered()
+            mode = Mode.ROOT
+            val probe = exec("echo su_ok")
+            if (probe != null && probe.contains("su_ok")) return mode
+            close()
+        } catch (_: Throwable) {
+            close()
+        }
 
         mode = Mode.NONE
         return mode
     }
 
-    val isReady: Boolean
-        get() = mode != Mode.NONE && process?.isAlive == true
+    /**
+     * Reflective handle on Shizuku's private newProcess().
+     * Returns null when Shizuku isn't running, permission is denied,
+     * or the API shape changed (Shizuku 14 removes it).
+     */
+    private fun shizukuProcess(): Process? = try {
+        if (!Shizuku.pingBinder()) null
+        else if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) null
+        else {
+            val m = Shizuku::class.java.getDeclaredMethod(
+                "newProcess",
+                Array<String>::class.java,
+                Array<String>::class.java,
+                String::class.java
+            )
+            m.isAccessible = true
+            // runs "sh" with no env, cwd = null (server default)
+            m.invoke(null, arrayOf("sh"), null, null) as? Process
+        }
+    } catch (_: Throwable) {
+        null
+    }
 
     /**
      * Fire-and-forget command. Used for input injection where we do not

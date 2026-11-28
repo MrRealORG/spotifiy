@@ -61,7 +61,7 @@ class Detector(context: Context) {
             inputH = inShape[1]
             inputW = inShape[2]
             inBuf = ByteBuffer.allocateDirect(inputW * inputH * 3).order(ByteOrder.nativeOrder())
-            outBufs = Array(itp.outputTensorSize) { i ->
+            outBufs = Array(itp.outputTensorCount) { i ->
                 ByteBuffer.allocateDirect(itp.getOutputTensor(i).numBytes())
                     .order(ByteOrder.nativeOrder())
             }

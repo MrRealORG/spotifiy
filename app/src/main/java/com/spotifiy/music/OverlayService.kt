@@ -123,10 +123,10 @@ class OverlayService : Service() {
         root.addView(label("SPOTIFIY  ·  assist", 18f, true))
 
         // toggles
-        root.addView(switchRow("head only", Prefs.headOnly) { Prefs.headOnly = it; Prefs.save() }
-        root.addView(switchRow("auto fire", Prefs.autoFire) { Prefs.autoFire = it; Prefs.save() }
-        root.addView(switchRow("humanized aim", Prefs.humanize) { Prefs.humanize = it; Prefs.save() }
-        root.addView(switchRow("engage", Prefs.aimEnabled) { Prefs.aimEnabled = it; Prefs.save() }
+        root.addView(switchRow("head only", Prefs.headOnly) { Prefs.headOnly = it; Prefs.save() })
+        root.addView(switchRow("auto fire", Prefs.autoFire) { Prefs.autoFire = it; Prefs.save() })
+        root.addView(switchRow("humanized aim", Prefs.humanize) { Prefs.humanize = it; Prefs.save() })
+        root.addView(switchRow("engage", Prefs.aimEnabled) { Prefs.aimEnabled = it; Prefs.save() })
 
         // sliders
         root.addView(sliderRow("fov", 60f, 420f, Prefs.fovPx) { Prefs.fovPx = it; Prefs.save() })
@@ -221,7 +221,7 @@ class OverlayService : Service() {
             setOnCheckedChangeListener { _, b -> cb(b) }
         }
 
-    private fun sliderRow(t: String, min: Float, max: Float, init: Float, cb: (Float) -> Unit): View {
+    private fun sliderRow(t: String, lo: Float, hi: Float, init: Float, cb: (Float) -> Unit): View {
         val wrap = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, 10, 0, 10)
@@ -233,10 +233,10 @@ class OverlayService : Service() {
         }
         val bar = SeekBar(this).apply {
             max = 1000
-            progress = (((init - min) / (max - min)) * 1000).toInt().coerceIn(0, 1000)
+            progress = (((init - lo) / (hi - lo)) * 1000).toInt().coerceIn(0, 1000)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    val v = min + (max - min) * (p / 1000f)
+                    val v = lo + (hi - lo) * (p / 1000f)
                     head.text = "$t: ${"%.1f".format(v)}"
                     cb(v)
                 }
