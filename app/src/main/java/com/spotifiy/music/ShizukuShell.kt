@@ -31,6 +31,10 @@ class ShizukuShell {
 
     enum class Mode { NONE, SHIZUKU, ROOT }
 
+    /** true when a live shell is attached and commands will be accepted */
+    val isReady: Boolean
+        get() = mode != Mode.NONE && process != null && out != null
+
     fun connect(): Mode {
         close()
 
