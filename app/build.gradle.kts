@@ -1,3 +1,7 @@
+import java.io.File
+import java.net.URL
+import java.util.zip.ZipInputStream
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -84,8 +88,8 @@ dependencies {
 // ---------------------------------------------------------------------------
 val fetchModel by tasks.registering {
     val assetsDir = layout.projectDirectory.dir("src/main/assets").asFile
-    val modelFile = java.io.File(assetsDir, "model.tflite")
-    val labelsFile = java.io.File(assetsDir, "labels.txt")
+    val modelFile = File(assetsDir, "model.tflite")
+    val labelsFile = File(assetsDir, "labels.txt")
 
     outputs.files(modelFile, labelsFile)
     onlyIf { !modelFile.exists() || modelFile.length() == 0L }
@@ -93,16 +97,16 @@ val fetchModel by tasks.registering {
     doLast {
         val url = "https://storage.googleapis.com/download.tensorflow.org/models/tflite/" +
                 "coco_ssd_mobilenet_v1_1.0_quant_2018_06_29.zip"
-        val zip = java.io.File.createTempFile("ssd", ".zip")
+        val zip = File.createTempFile("ssd", ".zip")
         try {
-            val conn = java.net.URL(url).openConnection().apply {
+            val conn = URL(url).openConnection().apply {
                 connectTimeout = 30_000
                 readTimeout = 60_000
             }
             conn.getInputStream().use { input ->
                 zip.outputStream().use { output -> input.copyTo(output) }
             }
-            java.util.zip.ZipInputStream(zip.inputStream().buffered()).use { zin ->
+            ZipInputStream(zip.inputStream().buffered()).use { zin ->
                 var entry = zin.nextEntry
                 while (entry != null) {
                     if (!entry.isDirectory) {
