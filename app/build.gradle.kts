@@ -73,3 +73,61 @@ dependencies {
     implementation("org.tensorflow:tensorflow-lite:2.14.0")
     implementation("org.tensorflow:tensorflow-lite-support:0.4.4")
 }
+
+// ---------------------------------------------------------------------------
+// Bake the detection model into assets on first checkout.
+// Downloads the SSD MobileNet V1 (COCO, quantized) archive once, unpacks
+// model.tflite (+ label map when present) into src/main/assets. Runs on the
+// CI runner automatically; local builds get it too. Skips entirely when the
+// model is already present, and fails the build loudly if the download
+// produces nothing — a model-less APK is exactly what we're not shipping.
+// ---------------------------------------------------------------------------
+val fetchModel by tasks.registering {
+    val assetsDir = layout.projectDirectory.dir("src/main/assets").asFile
+    val modelFile = java.io.File(assetsDir, "model.tflite")
+    val labelsFile = java.io.File(assetsDir, "labels.txt")
+
+    outputs.files(modelFile, labelsFile)
+    onlyIf { !modelFile.exists() || modelFile.length() == 0L }
+
+    doLast {
+        val url = "https://storage.googleapis.com/download.tensorflow.org/models/tflite/" +
+                "coco_ssd_mobilenet_v1_1.0_quant_2018_06_29.zip"
+        val zip = java.io.File.createTempFile("ssd", ".zip")
+        try {
+            val conn = java.net.URL(url).openConnection().apply {
+                connectTimeout = 30_000
+                readTimeout = 60_000
+            }
+            conn.getInputStream().use { input ->
+                zip.outputStream().use { output -> input.copyTo(output) }
+            }
+            java.util.zip.ZipInputStream(zip.inputStream().buffered()).use { zin ->
+                var entry = zin.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory) {
+                        when {
+                            entry.name.endsWith(".tflite") ->
+                                modelFile.outputStream().use { out -> zin.copyTo(out) }
+                            entry.name.contains("label", ignoreCase = true) ->
+                                labelsFile.outputStream().use { out -> zin.copyTo(out) }
+                        }
+                    }
+                    zin.closeEntry()
+                    entry = zin.nextEntry
+                }
+            }
+        } finally {
+            zip.delete()
+        }
+        if (!modelFile.exists() || modelFile.length() == 0L)
+            throw GradleException("fetchModel: no .tflite found in downloaded archive")
+        logger.lifecycle(
+            "fetchModel: model.tflite ${modelFile.length()} bytes, " +
+                    "labels=${if (labelsFile.exists()) labelsFile.length() else 0} bytes"
+        )
+    }
+}
+
+// any task that merges assets must see the model first
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(fetchModel) }

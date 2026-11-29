@@ -61,7 +61,10 @@ object Prefs {
         jitterPx     = sp.getFloat("jit", 6f)
         targetRatio  = sp.getFloat("ratio", 0.34f)
         aimGain      = sp.getFloat("gain", 1.0f)
-        minConf      = sp.getFloat("conf", 0.55f)
+        // ceiling0.75: saved values above that starve this class of model
+        // of detections (a maxed-out "min conf" reads as "strictest" and
+        // makes the app look dead)
+        minConf      = sp.getFloat("conf", 0.55f).coerceIn(0.30f, 0.75f)
         fullBodyModel= sp.getBoolean("bodymodel", true)
         holdBackPct  = sp.getInt("holdback", 18)
     }

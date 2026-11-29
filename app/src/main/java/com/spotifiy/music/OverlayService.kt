@@ -135,7 +135,7 @@ class OverlayService : Service() {
         root.addView(sliderRow("snap ceiling", 60f, 400f, Prefs.maxStepPx) { Prefs.maxStepPx = it; Prefs.save() })
         root.addView(sliderRow("hold-back %", 0f, 60f, Prefs.holdBackPct.toFloat()) { Prefs.holdBackPct = it.toInt(); Prefs.save() })
         root.addView(sliderRow("head ratio", 10f, 70f, Prefs.targetRatio * 100) { Prefs.targetRatio = it / 100f; Prefs.save() })
-        root.addView(sliderRow("min conf", 30f, 90f, Prefs.minConf * 100) { Prefs.minConf = it / 100f; Prefs.save() })
+        root.addView(sliderRow("min conf", 30f, 75f, Prefs.minConf * 100) { Prefs.minConf = it / 100f; Prefs.save() })
 
         // status
         val status = TextView(this).apply {

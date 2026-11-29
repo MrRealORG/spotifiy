@@ -49,6 +49,9 @@ class Detector(context: Context) {
     private var inBuf: ByteBuffer? = null
     private var outBufs: Array<ByteBuffer?> = emptyArray()
 
+    /** class ids accepted as targets — person, resolved from labels.txt when present */
+    private var personClasses: Set<Int> = setOf(0, 1)
+
     init {
         try {
             val model = loadModel(context, "model.tflite")
@@ -60,12 +63,16 @@ class Detector(context: Context) {
             val inShape = itp.getInputTensor(0).shape()   // [1,h,w,3]
             inputH = inShape[1]
             inputW = inShape[2]
-            inBuf = ByteBuffer.allocateDirect(inputW * inputH * 3).order(ByteOrder.nativeOrder())
+            // uint8 models eat 3 bytes/px, float32 models eat 3 floats/px
+            val elemBytes =
+                if (itp.getInputTensor(0).dataType() == org.tensorflow.lite.DataType.FLOAT32) 4 else 1
+            inBuf = ByteBuffer.allocateDirect(inputW * inputH * 3 * elemBytes).order(ByteOrder.nativeOrder())
             outBufs = Array(itp.outputTensorCount) { i ->
                 ByteBuffer.allocateDirect(itp.getOutputTensor(i).numBytes())
                     .order(ByteOrder.nativeOrder())
             }
             interpreter = itp
+            personClasses = loadPersonClasses(context)
             ready = true
         } catch (t: Throwable) {
             lastError = t.message ?: "model load failed"
@@ -79,6 +86,29 @@ class Detector(context: Context) {
                 return fis.channel.map(FileChannel.MapMode.READ_ONLY, afd.startOffset, afd.declaredLength)
             }
         }
+    }
+
+    /**
+     * Which class ids count as a person.
+     * Exports disagree on indexing (0-based vs 1-based) and the label file may
+     * be a plain list or labelmap pbtxt with id gaps — accept the neighbouring
+     * indices so either convention resolves to person.
+     */
+    private fun loadPersonClasses(ctx: Context): Set<Int> = try {
+        val text = ctx.assets.open("labels.txt").bufferedReader().readText()
+        // pbtxt labelmap: "id: N" ... "name: 'x'" pairs (ids may have gaps)
+        val pb = Regex("id:\\s*(\\d+)[\\s\\S]*?name:\\s*'([^']+)'").findAll(text)
+            .map { it.groupValues[1].toInt() to it.groupValues[2] }.toList()
+        // plain labelmap: one name per line, index = class index
+        val plain = text.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.contains(':') }
+        val idx = if (pb.isNotEmpty())
+            pb.firstOrNull { it.second.equals("person", ignoreCase = true) }?.first?.minus(1)
+        else
+            plain.indexOfFirst { it.equals("person", ignoreCase = true) }.takeIf { it >= 0 }
+        if (idx != null && idx >= 0) setOf(idx - 1, idx, idx + 1).filter { it >= 0 }.toSet()
+        else setOf(0, 1)   // no/unknown label map: person is class 0 or 1
+    } catch (_: Throwable) {
+        setOf(0, 1)
     }
 
     /**
@@ -109,22 +139,22 @@ class Detector(context: Context) {
         ib.rewind()
         val pixels = IntArray(inputW * inputH)
         canvasBmp.getPixels(pixels, 0, inputW, 0, 0, inputW, inputH)
-        val inQ = if (itp.getInputTensor(0).dataType() == org.tensorflow.lite.DataType.UINT8)
-            itp.getInputTensor(0).quantizationParams() else null
-        if (inQ != null) {
-            // float = (q - zeroPoint) * scale  =>  q = float / scale + zeroPoint
-            val invScale = 1f / inQ.scale
-            val zp = inQ.zeroPoint
-            for (p in pixels) {
-                ib.put((((p shr 16 and 0xFF) / 255f) * invScale + zp).toInt().coerceIn(0, 255).toByte())
-                ib.put((((p shr 8 and 0xFF) / 255f) * invScale + zp).toInt().coerceIn(0, 255).toByte())
-                ib.put((((p and 0xFF) / 255f) * invScale + zp).toInt().coerceIn(0, 255).toByte())
-            }
-        } else {
+        if (itp.getInputTensor(0).dataType() == org.tensorflow.lite.DataType.UINT8) {
+            // every standard quantized-image config (scale 1/255, 1 or 2/255)
+            // dequantizes a pixel back to its own raw byte — the old
+            // "normalize to [0,1] first" path corrupted inputs whenever
+            // scale was 1 or 2/255 (pixel/255 instead of pixel).
             for (p in pixels) {
                 ib.put((p shr 16 and 0xFF).toByte())
                 ib.put((p shr 8 and 0xFF).toByte())
                 ib.put((p and 0xFF).toByte())
+            }
+        } else {
+            // float32 models: [0,1] RGB
+            for (p in pixels) {
+                ib.putFloat((p shr 16 and 0xFF) / 255f)
+                ib.putFloat((p shr 8 and 0xFF) / 255f)
+                ib.putFloat((p and 0xFF) / 255f)
             }
         }
         ib.rewind()
@@ -170,25 +200,32 @@ class Detector(context: Context) {
 
         val dets = mutableListOf<Det>()
 
-        // --- case A: standard 4-tensor SSD output ---
+        // --- case A: standard SSD output [boxes, classes, scores, count] ---
         val boxesIdx = tensors.indexOfFirst { it.first.size == 3 && it.first[2] == 4 }
-        if (boxesIdx >= 0 && tensors.size >= 3) {
+        if (boxesIdx >= 0) {
             val boxes = tensors[boxesIdx].second
-            val rest = tensors.filterIndexed { i, _ -> i != boxesIdx }
-            // classes/scores: both length N. scores = the one with non-integral values
-            val a = rest.getOrNull(0)?.second ?: return emptyList()
+            val nBoxes = boxes.size / 4
+            // classes/scores are the OTHER tensors with exactly N elements.
+            // matching by length drops the [1] count tensor no matter what
+            // order the model emits its outputs in — the old positional
+            // getOrNull(0/1) could grab the count tensor instead of scores.
+            val rest = tensors.filterIndexed { i, t -> i != boxesIdx && t.second.size == nBoxes }
+            if (rest.isEmpty()) return emptyList()
+            val a = rest[0].second
             val b = rest.getOrNull(1)?.second
             val scores: FloatArray
             val classes: FloatArray
-            if (b == null) { scores = a; classes = FloatArray(a.size) }
+            if (b == null) { scores = a; classes = FloatArray(a.size) }   // scores-only: single-class model
             else {
+                // classes are whole numbers, scores are not
                 val aNonIntegral = a.any { it != kotlin.math.floor(it) }
                 if (aNonIntegral) { scores = a; classes = b } else { scores = b; classes = a }
             }
-            val n = min(scores.size, boxes.size / 4)
+            val n = min(scores.size, nBoxes)
             for (i in 0 until n) {
                 val sc = scores[i]
                 if (sc < Prefs.minConf) continue
+                if (classes[i].toInt() !in personClasses) continue   // people only
                 val bx1 = boxes[i * 4 + 1]; val by1 = boxes[i * 4 + 0]
                 val bx2 = boxes[i * 4 + 3]; val by2 = boxes[i * 4 + 2]
                 dets += mapBox(bx1, by1, bx2, by2, sc, padX, padY, scale, sw, sh)
@@ -201,6 +238,7 @@ class Detector(context: Context) {
             for (off in 0 until f.size - stride + 1 step stride) {
                 val sc = f[off + 4]
                 if (sc < Prefs.minConf) continue
+                if (f[off + 5].toInt() !in personClasses) continue
                 dets += mapBox(f[off], f[off + 1], f[off + 2], f[off + 3], sc, padX, padY, scale, sw, sh)
             }
         }

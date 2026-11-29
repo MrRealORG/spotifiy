@@ -2,8 +2,6 @@ package com.spotifiy.music
 
 import android.content.pm.PackageManager
 import rikka.shizuku.Shizuku
-import java.io.BufferedReader
-import java.io.InputStreamReader
 
 /**
  * Persistent elevated shell.
@@ -118,7 +116,10 @@ class ShizukuShell {
         }
     }
 
-    /** Synchronous command with output — for setup/probing only. */
+    /**
+     * Synchronous command with output — for setup/probing only.
+     * Hard 1.5s deadline: a wedged shell must never block a thread forever.
+     */
     fun exec(cmd: String): String? {
         val p = process ?: return null
         return try {
@@ -126,14 +127,22 @@ class ShizukuShell {
             // write a sentinel so we know when the command finished
             val marker = "__end_${System.nanoTime()}__"
             execAsync("echo $marker")
-            val r = BufferedReader(InputStreamReader(p.inputStream))
+            val r = p.inputStream
             val sb = StringBuilder()
-            while (true) {
-                val line = r.readLine() ?: break
-                if (line.trim() == marker.trim()) break
-                sb.append(line).append('\n')
+            var acc = StringBuilder()
+            val deadline = System.currentTimeMillis() + 1500
+            while (System.currentTimeMillis() < deadline) {
+                while (r.available() > 0) {
+                    val b = r.read()
+                    if (b < 0) return null
+                    val c = b.toChar()
+                    acc.append(c)
+                    if (acc.indexOf(marker) >= 0) return sb.toString()
+                    if (c == '\n') { sb.append(acc); acc = StringBuilder() }
+                }
+                try { Thread.sleep(15) } catch (_: InterruptedException) { break }
             }
-            sb.toString()
+            null   // timed out — shell is wedged or produced nothing
         } catch (_: Throwable) {
             null
         }

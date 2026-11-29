@@ -1,16 +1,26 @@
-# model.tflite goes here
+# model.tflite
 
-Detector loads `assets/model.tflite` at startup.
+The build downloads a working SSD MobileNet V1 (COCO, quantized) into
+assets/model.tflite automatically (Gradle `fetchModel` task) — every APK
+ships detection-ready.
+
+To swap in your own model, replace the files in this folder:
+  app/src/main/assets/model.tflite   (overwrite the downloaded one)
+  app/src/main/assets/labels.txt     (optional class names, one per line
+                                      or labelmap pbtxt format)
 
 Accepted formats:
-  - SSD / EfficientDet-Lite export, 4 output tensors [boxes, classes, scores, count]
+  - SSD / EfficientDet-Lite export, outputs [boxes, classes, scores, count]
+    in ANY order — the parser matches tensors by element count, so the
+    [1] count tensor is skipped automatically
   - single output tensor, rows of 6: x1 y1 x2 y2 score class
 
 Notes:
-  - input size is read from the model itself (300x300, 320x320, 512x512 all fine)
-  - quantized (uint8) and float models both supported
-  - if the model detects whole bodies, leave "body model" on and the head box
-    is cut from the top of it (aim_core.cpp headBox)
-  - if the model already detects heads, flip the body-model switch off in the panel
-
-Drop the file in, rebuild, done.
+  - input size is read from the model itself (300x300, 320x320, 512x512 fine)
+  - uint8 (quantized) and float32 inputs both supported
+  - person class resolved from labels.txt (covers 0-based and 1-based
+    exports); without the file, classes 0/1 are accepted
+  - if the model detects whole bodies, leave "body model" on and the head
+    box is cut from the top of it (aim_core.cpp headBox)
+  - if the model already detects heads, flip the body-model switch off
+    in the panel

@@ -43,6 +43,7 @@ class AimEngine(private val touch: TouchDriver) {
         screenW: Int, screenH: Int,
         now: Long
     ) {
+        Stats.targetCount = dets.size   // panel shows live targets even with engage off
         if (!Prefs.aimEnabled) return
 
         if (dets.isEmpty()) {
@@ -51,7 +52,6 @@ class AimEngine(private val touch: TouchDriver) {
             return
         }
         lastTargetSeenAt = now
-        Stats.targetCount = dets.size
 
         if (now < reactionUntil) return   // still "reacting"
         if (now < busyUntil) return      // thumb still moving

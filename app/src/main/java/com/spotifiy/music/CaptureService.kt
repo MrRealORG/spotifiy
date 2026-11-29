@@ -50,6 +50,7 @@ class CaptureService : Service() {
     // frame pacing
     @Volatile private var lastInferAt = 0L
     @Volatile private var fps = 0
+    @Volatile private var lastShellRetry = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -84,25 +85,32 @@ class CaptureService : Service() {
         TouchDriver.SCREEN_H = dm.heightPixels
 
         // --- elevated shell ---
+        // non-fatal: even without Shizuku the loop runs, so the panel shows
+        // live targets while the shell is being sorted out. TouchDriver
+        // no-ops on every call until the shell is actually ready.
         val sh = ShizukuShell()
         val mode = sh.connect()
+        shell = sh
         if (mode == ShizukuShell.Mode.NONE) {
             lastErr = "shell: " + (sh.lastError ?: "unknown failure")
             Stats.shellMode = "failed"
-            return
+        } else {
+            Stats.shellMode = when (mode) {
+                ShizukuShell.Mode.ROOT -> "root"
+                else -> "shizuku"
+            }
         }
-        shell = sh
         touch = TouchDriver(sh)
         engine = AimEngine(touch!!)
-        Stats.shellMode = when (mode) {
-            ShizukuShell.Mode.ROOT -> "root"
-            ShizukuShell.Mode.SHIZUKU -> "shizuku"
-            else -> "none"
-        }
 
         // --- detector ---
         val det = Detector(this)
-        if (!det.ready) { lastErr = "model: ${det.lastError}"; Stats.modelStatus = "err: ${det.lastError}"; return }
+        if (!det.ready) {
+            val m = "model: ${det.lastError}"
+            lastErr = if (lastErr == null) m else "$lastErr | $m"
+            Stats.modelStatus = "err: ${det.lastError}"
+            return
+        }
         detector = det
         Stats.modelStatus = "ok ${det.inputW}x${det.inputH}"
 
@@ -144,6 +152,19 @@ class CaptureService : Service() {
 
         val img = try { rd.acquireLatestImage() } catch (_: Throwable) { null } ?: return
         val now = System.currentTimeMillis()
+
+        // Shizuku may come up after Start was pressed — reconnect quietly
+        if (shell?.isReady != true && now - lastShellRetry > 3000) {
+            lastShellRetry = now
+            val m = shell?.connect() ?: ShizukuShell().also { shell = it }.connect()
+            if (m != ShizukuShell.Mode.NONE) {
+                Stats.shellMode = if (m == ShizukuShell.Mode.ROOT) "root" else "shizuku"
+                if (lastErr?.startsWith("shell:") == true) lastErr = null
+            } else {
+                Stats.shellMode = "failed"
+                lastErr = "shell: " + (shell?.lastError ?: "unknown failure")
+            }
+        }
 
         try {
             // pace inference — ~12-15 fps is plenty for aim correction
