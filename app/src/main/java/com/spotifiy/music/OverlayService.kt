@@ -193,9 +193,11 @@ class OverlayService : Service() {
         val sh = if (CaptureService.live) "capture on" else "capture off"
         val ratio = if (Stats.headShots + Stats.bodyShots == 0) 0.0
         else Stats.headShots.toDouble() / (Stats.headShots + Stats.bodyShots)
-        return "shell: ${Stats.shellMode}   model: ${Stats.modelStatus}\n" +
+        val base = "shell: ${Stats.shellMode}   model: ${Stats.modelStatus}\n" +
                 "$sh   targets: ${Stats.targetCount}\n" +
                 "session ratio: %.2f (target %.2f)".format(ratio, Prefs.targetRatio)
+        val err = CaptureService.lastErr
+        return if (err.isNullOrBlank()) base else base + "\n! " + err
     }
 
     private fun hidePanel() {

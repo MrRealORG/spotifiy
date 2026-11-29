@@ -29,6 +29,10 @@ class ShizukuShell {
     @Volatile var mode: Mode = Mode.NONE
         private set
 
+    /** last connection failure, shown on the panel */
+    @Volatile var lastError: String? = null
+        private set
+
     enum class Mode { NONE, SHIZUKU, ROOT }
 
     /** true when a live shell is attached and commands will be accepted */
@@ -37,6 +41,7 @@ class ShizukuShell {
 
     fun connect(): Mode {
         close()
+        lastError = null
 
         // --- Shizuku path ---
         shizukuProcess()?.let { p ->
@@ -45,7 +50,16 @@ class ShizukuShell {
             mode = Mode.SHIZUKU
             val probe = exec("echo shizuku_ok")
             if (probe != null && probe.contains("shizuku_ok")) return mode
+            lastError = "shizuku shell started but silent (probe failed)"
             close()
+        }
+        if (lastError == null) {
+            lastError = when {
+                !Shizuku.pingBinder() -> "binder not received - Shizuku app not running"
+                Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED ->
+                    "permission denied - open Shizuku and allow Spotifiy"
+                else -> "newProcess reflection failed - Shizuku API mismatch"
+            }
         }
 
         // --- root path ---
@@ -57,8 +71,10 @@ class ShizukuShell {
             val probe = exec("echo su_ok")
             if (probe != null && probe.contains("su_ok")) return mode
             close()
+            lastError = (lastError ?: "") + " | su: no root shell"
         } catch (_: Throwable) {
             close()
+            lastError = (lastError ?: "") + " | su: unavailable"
         }
 
         mode = Mode.NONE

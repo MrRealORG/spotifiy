@@ -51,6 +51,7 @@ class AimEngine(private val touch: TouchDriver) {
             return
         }
         lastTargetSeenAt = now
+        Stats.targetCount = dets.size
 
         if (now < reactionUntil) return   // still "reacting"
         if (now < busyUntil) return      // thumb still moving

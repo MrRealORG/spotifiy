@@ -50,7 +50,6 @@ class CaptureService : Service() {
     // frame pacing
     @Volatile private var lastInferAt = 0L
     @Volatile private var fps = 0
-    @Volatile private var err: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -70,10 +69,11 @@ class CaptureService : Service() {
 
     private fun startPipeline(intent: Intent) {
         if (running) return
+        lastErr = null
 
         val resultCode = intent.getIntExtra("code", -1)
         val data: Intent? = intent.getParcelableExtra("data")
-        if (resultCode == -1 || data == null) { err = "no projection"; return }
+        if (resultCode == -1 || data == null) { lastErr = "no projection result"; return }
 
         // --- display metrics drive every coordinate we emit ---
         val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -86,7 +86,11 @@ class CaptureService : Service() {
         // --- elevated shell ---
         val sh = ShizukuShell()
         val mode = sh.connect()
-        if (mode == ShizukuShell.Mode.NONE) { err = "no shell (start Shizuku)"; return }
+        if (mode == ShizukuShell.Mode.NONE) {
+            lastErr = "shell: " + (sh.lastError ?: "unknown failure")
+            Stats.shellMode = "failed"
+            return
+        }
         shell = sh
         touch = TouchDriver(sh)
         engine = AimEngine(touch!!)
@@ -98,7 +102,7 @@ class CaptureService : Service() {
 
         // --- detector ---
         val det = Detector(this)
-        if (!det.ready) { err = "model: ${det.lastError}"; Stats.modelStatus = "err: ${det.lastError}"; return }
+        if (!det.ready) { lastErr = "model: ${det.lastError}"; Stats.modelStatus = "err: ${det.lastError}"; return }
         detector = det
         Stats.modelStatus = "ok ${det.inputW}x${det.inputH}"
 
@@ -152,7 +156,7 @@ class CaptureService : Service() {
                 eng.onFrame(dets, TouchDriver.SCREEN_W, TouchDriver.SCREEN_H, now)
             }
         } catch (t: Throwable) {
-            err = t.message
+            lastErr = t.message ?: "frame error"
         } finally {
             img.close()
         }
