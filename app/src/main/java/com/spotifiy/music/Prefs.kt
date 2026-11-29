@@ -37,7 +37,8 @@ object Prefs {
     /** gain on the camera-relative correction — touch sensitivity compensation */
     @Volatile var aimGain: Float = 1.0f
 
-    /** detections below this confidence are dropped */
+    /** detections below this confidence are dropped (ceiling 0.60 — this
+     *  class of quantized model rarely clears higher on stylized game art) */
     @Volatile var minConf: Float = 0.55f
 
     /** true when the model detects whole bodies and we cut the head from it */
@@ -45,6 +46,13 @@ object Prefs {
 
     /** fraction of engagements that lock chest instead of head (extra camouflage) */
     @Volatile var holdBackPct: Int = 18
+
+    /** normalized fire-button position — adjust if your HUD sits elsewhere */
+    @Volatile var fireX: Float = 0.88f
+    @Volatile var fireY: Float = 0.66f
+
+    /** flip when the camera turns away from the target instead of toward it */
+    @Volatile var invertCam: Boolean = false
 
     private lateinit var sp: SharedPreferences
 
@@ -61,12 +69,15 @@ object Prefs {
         jitterPx     = sp.getFloat("jit", 6f)
         targetRatio  = sp.getFloat("ratio", 0.34f)
         aimGain      = sp.getFloat("gain", 1.0f)
-        // ceiling0.75: saved values above that starve this class of model
+        // ceiling 0.60: saved values above that starve this class of model
         // of detections (a maxed-out "min conf" reads as "strictest" and
         // makes the app look dead)
-        minConf      = sp.getFloat("conf", 0.55f).coerceIn(0.30f, 0.75f)
+        minConf      = sp.getFloat("conf", 0.55f).coerceIn(0.30f, 0.60f)
         fullBodyModel= sp.getBoolean("bodymodel", true)
         holdBackPct  = sp.getInt("holdback", 18)
+        fireX        = sp.getFloat("fx", 0.88f).coerceIn(0.50f, 1.0f)
+        fireY        = sp.getFloat("fy", 0.66f).coerceIn(0.30f, 0.90f)
+        invertCam    = sp.getBoolean("inv", false)
     }
 
     fun save() {
@@ -86,6 +97,9 @@ object Prefs {
             putFloat("conf", minConf)
             putBoolean("bodymodel", fullBodyModel)
             putInt("holdback", holdBackPct)
+            putFloat("fx", fireX)
+            putFloat("fy", fireY)
+            putBoolean("inv", invertCam)
         }.apply()
     }
 }

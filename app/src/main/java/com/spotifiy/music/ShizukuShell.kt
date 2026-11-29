@@ -46,8 +46,12 @@ class ShizukuShell {
             process = p
             out = p.outputStream.buffered()
             mode = Mode.SHIZUKU
-            val probe = exec("echo shizuku_ok")
-            if (probe != null && probe.contains("shizuku_ok")) return mode
+            val probe = exec("echo shizuku_ok; ls /system/bin/input 2>/dev/null")
+            if (probe != null && probe.contains("shizuku_ok")) {
+                if (!probe.contains("/system/bin/input"))
+                    lastError = "shell ok but /system/bin/input missing"
+                return mode
+            }
             lastError = "shizuku shell started but silent (probe failed)"
             close()
         }
@@ -66,8 +70,12 @@ class ShizukuShell {
             process = p
             out = p.outputStream.buffered()
             mode = Mode.ROOT
-            val probe = exec("echo su_ok")
-            if (probe != null && probe.contains("su_ok")) return mode
+            val probe = exec("echo su_ok; ls /system/bin/input 2>/dev/null")
+            if (probe != null && probe.contains("su_ok")) {
+                if (!probe.contains("/system/bin/input"))
+                    lastError = "root ok but /system/bin/input missing"
+                return mode
+            }
             close()
             lastError = (lastError ?: "") + " | su: no root shell"
         } catch (_: Throwable) {
@@ -111,6 +119,7 @@ class ShizukuShell {
         try {
             o.write((cmd + "\n").toByteArray())
             o.flush()
+            if (cmd.startsWith("/system/bin/input")) Stats.injSent++
         } catch (_: Throwable) {
             mode = Mode.NONE
         }

@@ -24,7 +24,8 @@ class TouchDriver(private val shell: ShizukuShell) {
      * Coordinates are in screen pixels.
      */
     fun play(plan: FloatArray) {
-        if (!shell.isReady || plan.size < 12) return
+        if (!shell.isReady) return
+        if (plan.size < 12) { Stats.planBad++; return }
 
         val preDelay  = plan[0].toLong()
         val sx = plan[1]; val sy = plan[2]
@@ -38,7 +39,7 @@ class TouchDriver(private val shell: ShizukuShell) {
 
         // reaction delay is slept by the caller so we don't block input;
         // here we just emit the drag itself.
-        shell.execAsync("input swipe ${sx.i()} ${sy.i()} ${ex.i()} ${ey.i()} $dur")
+        shell.execAsync("$IN swipe ${sx.i()} ${sy.i()} ${ex.i()} ${ey.i()} $dur")
 
         // micro-correction after the overshoot settles
         if (mDur > 0 && (hypot(mex - msx, mey - msy) > 1.5f)) {
@@ -46,7 +47,7 @@ class TouchDriver(private val shell: ShizukuShell) {
             // not "0.57" which would be a half-second stall per correction
             val pauseSec = (mDelay.coerceIn(35L, 119L)) / 1000.0
             shell.execAsync("sleep %.3f".format(pauseSec))
-            shell.execAsync("input swipe ${msx.i()} ${msy.i()} ${mex.i()} ${mey.i()} $mDur")
+            shell.execAsync("$IN swipe ${msx.i()} ${msy.i()} ${mex.i()} ${mey.i()} $mDur")
         }
         lastOk = true
     }
@@ -54,7 +55,7 @@ class TouchDriver(private val shell: ShizukuShell) {
     /** Plain tap — used for the fire button. */
     fun tap(x: Float, y: Float) {
         if (!shell.isReady) return
-        shell.execAsync("input tap ${x.i()} ${y.i()}")
+        shell.execAsync("$IN tap ${x.i()} ${y.i()}")
     }
 
     /**
@@ -67,13 +68,17 @@ class TouchDriver(private val shell: ShizukuShell) {
         val sx = SCREEN_W * 0.62f
         val sy = SCREEN_H * 0.55f
         shell.execAsync(
-            "input swipe ${sx.i()} ${sy.i()} ${(sx + dx).i()} ${(sy + dy).i()} ${durMs.coerceIn(33L, 260L)}"
+            "$IN swipe ${sx.i()} ${sy.i()} ${(sx + dx).i()} ${(sy + dy).i()} ${durMs.coerceIn(33L, 260L)}"
         )
     }
 
     private fun Float.i(): Int = (this + 0.5f).toInt().coerceIn(0, 4096)
 
     companion object {
+        // absolute path: the Shizuku-spawned shell may carry a minimal PATH
+        // where bare "input" resolves to nothing and every command dies silent
+        const val IN = "/system/bin/input"
+
         // set by CaptureService from the real display metrics
         @Volatile var SCREEN_W = 1080
         @Volatile var SCREEN_H = 2340

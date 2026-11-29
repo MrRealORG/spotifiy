@@ -130,12 +130,15 @@ class Detector(context: Context) {
      * @param frame full-resolution captured bitmap (portrait screen)
      * @return detections in screen pixel space
      */
-    fun detect(frame: Bitmap): List<Det> {
+    fun detect(frame: Bitmap, screenW: Int, screenH: Int): List<Det> {
         val itp = interpreter ?: return emptyList()
 
         // --- letterbox into model input, remembering the mapping ---
         val sw = frame.width.toFloat()
         val sh = frame.height.toFloat()
+        // frame px -> real screen px (capture runs at reduced resolution)
+        val fx = screenW / sw
+        val fy = screenH / sh
         val scale = min(inputW / sw, inputH / sh)
         val nw = (sw * scale)
         val nh = (sh * scale)
@@ -213,6 +216,7 @@ class Detector(context: Context) {
         }
 
         val dets = mutableListOf<Det>()
+        var top = 0f   // best person-class score seen this frame, pre-threshold
 
         // --- case A: standard SSD output [boxes, classes, scores, count] ---
         val boxesIdx = tensors.indexOfFirst { it.first.size == 3 && it.first[2] == 4 }
@@ -237,12 +241,13 @@ class Detector(context: Context) {
             }
             val n = min(scores.size, nBoxes)
             for (i in 0 until n) {
-                val sc = scores[i]
-                if (sc < Prefs.minConf) continue
                 if (classes[i].toInt() !in personClasses) continue   // people only
+                val sc = scores[i]
+                if (sc > top) top = sc
+                if (sc < Prefs.minConf) continue
                 val bx1 = boxes[i * 4 + 1]; val by1 = boxes[i * 4 + 0]
                 val bx2 = boxes[i * 4 + 3]; val by2 = boxes[i * 4 + 2]
-                dets += mapBox(bx1, by1, bx2, by2, sc, padX, padY, scale, sw, sh)
+                dets += mapBox(bx1, by1, bx2, by2, sc, padX, padY, scale, sw, sh, fx, fy)
             }
         } else {
             // --- case B: single [1,N,6] tensor ---
@@ -250,12 +255,15 @@ class Detector(context: Context) {
             val f = best.second
             val stride = 6
             for (off in 0 until f.size - stride + 1 step stride) {
-                val sc = f[off + 4]
-                if (sc < Prefs.minConf) continue
                 if (f[off + 5].toInt() !in personClasses) continue
-                dets += mapBox(f[off], f[off + 1], f[off + 2], f[off + 3], sc, padX, padY, scale, sw, sh)
+                val sc = f[off + 4]
+                if (sc > top) top = sc
+                if (sc < Prefs.minConf) continue
+                dets += mapBox(f[off], f[off + 1], f[off + 2], f[off + 3], sc, padX, padY, scale, sw, sh, fx, fy)
             }
         }
+
+        Stats.topScore = top
 
         if (!Prefs.fullBodyModel) {
             // head-only model: keep only the single most confident detection set
@@ -267,16 +275,17 @@ class Detector(context: Context) {
     private fun mapBox(
         nx1: Float, ny1: Float, nx2: Float, ny2: Float, score: Float,
         padX: Float, padY: Float, scale: Float,
-        sw: Float, sh: Float
+        sw: Float, sh: Float, fx: Float, fy: Float
     ): Det {
-        // models emit normalized [0,1] over the letterboxed input
-        val x1 = (nx1 * inputW - padX) / scale
-        val y1 = (ny1 * inputH - padY) / scale
-        val x2 = (nx2 * inputW - padX) / scale
-        val y2 = (ny2 * inputH - padY) / scale
+        // models emit normalized [0,1] over the letterboxed input ->
+        // frame px -> real screen px (fx/fy = screenW/frameW)
+        val x1 = (nx1 * inputW - padX) / scale * fx
+        val y1 = (ny1 * inputH - padY) / scale * fy
+        val x2 = (nx2 * inputW - padX) / scale * fx
+        val y2 = (ny2 * inputH - padY) / scale * fy
         return Det(
-            min(x1, x2).coerceIn(0f, sw), min(y1, y2).coerceIn(0f, sh),
-            max(x1, x2).coerceIn(0f, sw), max(y1, y2).coerceIn(0f, sh),
+            min(x1, x2).coerceIn(0f, sw * fx), min(y1, y2).coerceIn(0f, sh * fy),
+            max(x1, x2).coerceIn(0f, sw * fx), max(y1, y2).coerceIn(0f, sh * fy),
             score
         )
     }

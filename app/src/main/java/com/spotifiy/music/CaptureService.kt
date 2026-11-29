@@ -51,6 +51,8 @@ class CaptureService : Service() {
     @Volatile private var lastInferAt = 0L
     @Volatile private var fps = 0
     @Volatile private var lastShellRetry = 0L
+    @Volatile private var lastMetricsAt = 0L
+    @Volatile private var pendingRebuild = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -99,6 +101,7 @@ class CaptureService : Service() {
                 ShizukuShell.Mode.ROOT -> "root"
                 else -> "shizuku"
             }
+            if (sh.lastError != null) lastErr = sh.lastError   // e.g. input binary note
         }
         touch = TouchDriver(sh)
         engine = AimEngine(touch!!)
@@ -166,12 +169,31 @@ class CaptureService : Service() {
             }
         }
 
+        // keep screen metrics fresh — rotation invalidates them
+        if (now - lastMetricsAt > 2000) {
+            lastMetricsAt = now
+            try {
+                val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                val dm2 = DisplayMetrics()
+                @Suppress("DEPRECATION")
+                wm.defaultDisplay.getRealMetrics(dm2)
+                if (dm2.widthPixels != TouchDriver.SCREEN_W || dm2.heightPixels != TouchDriver.SCREEN_H) {
+                    TouchDriver.SCREEN_W = dm2.widthPixels
+                    TouchDriver.SCREEN_H = dm2.heightPixels
+                    // reader was built for the old orientation -> frames stretch
+                    val fa = rd.width.toFloat() / rd.height
+                    val sa = dm2.widthPixels.toFloat() / dm2.heightPixels
+                    if (Math.abs(fa - sa) / sa > 0.06f) pendingRebuild = true
+                }
+            } catch (_: Throwable) {}
+        }
+
         try {
             // pace inference — ~12-15 fps is plenty for aim correction
             if (now - lastInferAt >= 66) {
                 lastInferAt = now
                 val frame = imageToBitmap(img) ?: return
-                val dets = det.detect(frame)
+                val dets = det.detect(frame, TouchDriver.SCREEN_W, TouchDriver.SCREEN_H)
                 frame.recycle()
                 fps = fps * 3 / 4 + if (dets.isNotEmpty()) 1 else 0
                 eng.onFrame(dets, TouchDriver.SCREEN_W, TouchDriver.SCREEN_H, now)
@@ -179,7 +201,41 @@ class CaptureService : Service() {
         } catch (t: Throwable) {
             lastErr = t.message ?: "frame error"
         } finally {
-            img.close()
+            try { img.close() } catch (_: Throwable) {}
+        }
+
+        // rotation: rebuild reader + virtual display for the new orientation
+        if (pendingRebuild) {
+            pendingRebuild = false
+            rebuildCapture()
+        }
+    }
+
+    /** Rebuild reader + virtual display after a rotation. */
+    private fun rebuildCapture() {
+        val mp = projection ?: return
+        val h = handler ?: return
+        try {
+            val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(dm)
+            TouchDriver.SCREEN_W = dm.widthPixels
+            TouchDriver.SCREEN_H = dm.heightPixels
+            val capW = (dm.widthPixels / 2).coerceAtMost(1080)
+            val capH = dm.heightPixels * capW / dm.widthPixels
+            try { vDisplay?.release() } catch (_: Throwable) {}
+            try { reader?.close() } catch (_: Throwable) {}
+            val r = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
+            reader = r
+            vDisplay = mp.createVirtualDisplay(
+                "spot", capW, capH, dm.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                r.surface, null, null
+            )
+            r.setOnImageAvailableListener({ onFrame() }, h)
+        } catch (t: Throwable) {
+            lastErr = "rotate: " + (t.message ?: "capture rebuild failed")
         }
     }
 

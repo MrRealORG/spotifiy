@@ -127,6 +127,7 @@ class OverlayService : Service() {
         root.addView(switchRow("auto fire", Prefs.autoFire) { Prefs.autoFire = it; Prefs.save() })
         root.addView(switchRow("humanized aim", Prefs.humanize) { Prefs.humanize = it; Prefs.save() })
         root.addView(switchRow("engage", Prefs.aimEnabled) { Prefs.aimEnabled = it; Prefs.save() })
+        root.addView(switchRow("invert cam", Prefs.invertCam) { Prefs.invertCam = it; Prefs.save() })
 
         // sliders
         root.addView(sliderRow("fov", 60f, 420f, Prefs.fovPx) { Prefs.fovPx = it; Prefs.save() })
@@ -135,7 +136,10 @@ class OverlayService : Service() {
         root.addView(sliderRow("snap ceiling", 60f, 400f, Prefs.maxStepPx) { Prefs.maxStepPx = it; Prefs.save() })
         root.addView(sliderRow("hold-back %", 0f, 60f, Prefs.holdBackPct.toFloat()) { Prefs.holdBackPct = it.toInt(); Prefs.save() })
         root.addView(sliderRow("head ratio", 10f, 70f, Prefs.targetRatio * 100) { Prefs.targetRatio = it / 100f; Prefs.save() })
-        root.addView(sliderRow("min conf", 30f, 75f, Prefs.minConf * 100) { Prefs.minConf = it / 100f; Prefs.save() })
+        // ceiling 0.60 — higher starves this quantized model on game art
+        root.addView(sliderRow("min conf", 30f, 60f, Prefs.minConf * 100) { Prefs.minConf = (it / 100f).coerceIn(0.30f, 0.60f); Prefs.save() })
+        root.addView(sliderRow("fire x", 50f, 100f, Prefs.fireX * 100) { Prefs.fireX = it / 100f; Prefs.save() })
+        root.addView(sliderRow("fire y", 30f, 90f, Prefs.fireY * 100) { Prefs.fireY = it / 100f; Prefs.save() })
 
         // status
         val status = TextView(this).apply {
@@ -193,7 +197,12 @@ class OverlayService : Service() {
         val sh = if (CaptureService.live) "capture on" else "capture off"
         val ratio = if (Stats.headShots + Stats.bodyShots == 0) 0.0
         else Stats.headShots.toDouble() / (Stats.headShots + Stats.bodyShots)
+        // every link in the chain visible at a glance:
+        // shell = injection path, model = asset loaded, top = best person
+        // score seen, inj = commands actually written to the shell
         val base = "shell: ${Stats.shellMode}   model: ${Stats.modelStatus}\n" +
+                "top: %.2f  inj: %d".format(Stats.topScore, Stats.injSent) +
+                (if (Stats.planBad > 0) "  planBad: ${Stats.planBad}" else "") + "\n" +
                 "$sh   targets: ${Stats.targetCount}\n" +
                 "session ratio: %.2f (target %.2f)".format(ratio, Prefs.targetRatio)
         val err = CaptureService.lastErr

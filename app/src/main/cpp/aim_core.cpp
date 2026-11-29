@@ -130,7 +130,7 @@ Java_com_spotifiy_music_NativeCore_planDrag(
 //   fullBody = false -> model already detects heads, pass through with a shrink
 // returns [l, t, r, b]
 JNIEXPORT jfloatArray JNICALL
-Java_comSpotifiy_music_NativeCore_headBox(
+Java_com_spotifiy_music_NativeCore_headBox(
         JNIEnv* env, jclass,
         jfloat l, jfloat t, jfloat r, jfloat b,
         jboolean fullBody) {

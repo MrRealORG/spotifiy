@@ -85,8 +85,12 @@ class AimEngine(private val touch: TouchDriver) {
 
         val pt = aimPoint(target, aimHead)
 
-        var dx = (cx - pt.x) * Prefs.aimGain
-        var dy = (cy - pt.y) * Prefs.aimGain
+        // ---- plan a humanized correction ----
+        // view follows the finger: drag TOWARD the target's side of the screen
+        // (flip "invert cam" in the panel if a device maps it the other way)
+        val sgn = if (Prefs.invertCam) -1f else 1f
+        val dx = (pt.x - cx) * Prefs.aimGain * sgn
+        val dy = (pt.y - cy) * Prefs.aimGain * sgn
 
         // ---- fire tolerance: if we're already on the point, shoot ----
         if (abs(dx) < 22f && abs(dy) < 22f) {
@@ -97,7 +101,7 @@ class AimEngine(private val touch: TouchDriver) {
                 if (aimHead) headShots++ else bodyShots++
                 Stats.headShots = headShots
                 Stats.bodyShots = bodyShots
-                touch.tap(screenW * FIRE_X, screenH * FIRE_Y)
+                touch.tap(screenW * Prefs.fireX, screenH * Prefs.fireY)
             }
             return
         }
