@@ -91,24 +91,38 @@ class Detector(context: Context) {
     /**
      * Which class ids count as a person.
      * Exports disagree on indexing (0-based vs 1-based) and the label file may
-     * be a plain list or labelmap pbtxt with id gaps — accept the neighbouring
-     * indices so either convention resolves to person.
+     * be a plain list or labelmap pbtxt with id gaps — resolve person and
+     * accept only the neighbouring indices so either convention hits.
      */
-    private fun loadPersonClasses(ctx: Context): Set<Int> = try {
-        val text = ctx.assets.open("labels.txt").bufferedReader().readText()
-        // pbtxt labelmap: "id: N" ... "name: 'x'" pairs (ids may have gaps)
-        val pb = Regex("id:\\s*(\\d+)[\\s\\S]*?name:\\s*'([^']+)'").findAll(text)
-            .map { it.groupValues[1].toInt() to it.groupValues[2] }.toList()
-        // plain labelmap: one name per line, index = class index
-        val plain = text.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.contains(':') }
-        val idx = if (pb.isNotEmpty())
-            pb.firstOrNull { it.second.equals("person", ignoreCase = true) }?.first?.minus(1)
-        else
-            plain.indexOfFirst { it.equals("person", ignoreCase = true) }.takeIf { it >= 0 }
-        if (idx != null && idx >= 0) setOf(idx - 1, idx, idx + 1).filter { it >= 0 }.toSet()
-        else setOf(0, 1)   // no/unknown label map: person is class 0 or 1
-    } catch (_: Throwable) {
-        setOf(0, 1)
+    private fun loadPersonClasses(ctx: Context): Set<Int> {
+        return try {
+            val text = ctx.assets.open("labels.txt").bufferedReader().readText()
+                .removePrefix("﻿")   // stray BOM would break the placeholder check
+            // pbtxt labelmap: "id: N" ... "name: 'x'" pairs (ids may have gaps)
+            val pb = Regex("id:\\s*(\\d+)[\\s\\S]*?name:\\s*'([^']+)'").findAll(text)
+                .map { it.groupValues[1].toInt() to it.groupValues[2] }.toList()
+            // plain labelmap: one name per line, index = class index
+            val plain = text.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.contains(':') }
+            val idx = if (pb.isNotEmpty())
+                pb.firstOrNull { it.second.equals("person", ignoreCase = true) }?.first?.minus(1)
+            else
+                plain.indexOfFirst { it.equals("person", ignoreCase = true) }.takeIf { it >= 0 }
+
+            when {
+                idx == null -> setOf(0, 1)   // no/unknown label map: person is class 0 or 1
+                // TF1-style labelmap opens with a placeholder ("???" / "background"):
+                // the model emits 0-based ids over labels[1..], so person is
+                // idx-1. idx is kept as the 1-based fallback — that slot is
+                // bicycle-shaped, which never appears in a match.
+                plain.firstOrNull() == "???" ||
+                plain.firstOrNull().equals("background", ignoreCase = true) ->
+                    setOf(idx - 1, idx).filter { it >= 0 }.toSet()
+                // plain list without placeholder: keep the +-1 window
+                else -> setOf(idx - 1, idx, idx + 1).filter { it >= 0 }.toSet()
+            }
+        } catch (_: Throwable) {
+            setOf(0, 1)
+        }
     }
 
     /**
